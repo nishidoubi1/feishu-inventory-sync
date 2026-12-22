@@ -150,6 +150,18 @@ def upload_inventory(content: bytes) -> dict:
             break
         except urllib.error.HTTPError as exc:
             detail = exc.read(1000).decode("utf-8", errors="replace").strip()
+            if exc.code in {408, 429, 500, 502, 503, 504} and attempt < 4:
+                retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+                try:
+                    delay = min(30.0, max(0.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = float(5 * (2 ** (attempt - 1)))
+                print(
+                    f"Cloud upload returned HTTP {exc.code} on attempt {attempt}/4; "
+                    f"retrying in {delay:g}s"
+                )
+                time.sleep(delay)
+                continue
             message = f"Cloud upload failed with HTTP {exc.code}"
             if detail:
                 message += f": {detail}"

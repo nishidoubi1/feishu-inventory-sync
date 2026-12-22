@@ -62,12 +62,29 @@ async def download_inventory() -> bytes:
             async def export_with_token(browser_context, token: str):
                 if not token:
                     return None, b""
-                result = await browser_context.request.get(
-                    export_url,
-                    headers={"Authorization": f"Bearer {token}", "Referer": page_url},
-                    timeout=120_000,
-                )
-                return result, await result.body()
+                for attempt in range(4):
+                    try:
+                        result = await browser_context.request.get(
+                            export_url,
+                            headers={"Authorization": f"Bearer {token}", "Referer": page_url},
+                            timeout=120_000,
+                        )
+                    except Exception:
+                        if attempt == 3:
+                            raise
+                        await browser_context.pages[0].wait_for_timeout(1000 * (2 ** attempt))
+                        continue
+                    if result.status in {408, 429, 500, 502, 503, 504} and attempt < 3:
+                        retry_after = result.headers.get("retry-after", "")
+                        try:
+                            delay_ms = min(15_000, max(0, int(float(retry_after) * 1000)))
+                        except (TypeError, ValueError):
+                            delay_ms = 1000 * (2 ** attempt)
+                        await result.dispose()
+                        await browser_context.pages[0].wait_for_timeout(delay_ms)
+                        continue
+                    return result, await result.body()
+                return None, b""
 
             # 先尝试缓存会话。Cookie 存在不代表仍有效，必须以实际 Excel 响应判定。
             page = await context.new_page()
